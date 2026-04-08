@@ -1,438 +1,268 @@
 import { useState, useEffect } from 'react';
+import Swal from 'sweetalert2';
 
 const ProductManagement = () => {
     const [products, setProducts] = useState([]);
     const [categories, setCategories] = useState([]);
     const [showForm, setShowForm] = useState(false);
     const [editingProduct, setEditingProduct] = useState(null);
+    const [loading, setLoading] = useState(true);
+
+    const API_BASE = 'http://localhost:5000/api';
+
     const [formData, setFormData] = useState({
-        nombreProducto: '',
-        stock: '',
-        stockMin: '',
-        stockMax: '',
-        precioCompra: '',
-        precioVenta: '',
+        nombre_producto: '',
+        stock: 0,
+        stock_min: 5,
+        precio_venta: 0,
         estado: 'Activo',
-        idCategoria: '',
-        imagen: ''
+        id_categoria: '',
+        imagen: '',
+        tipo_producto: 'Insumo',
+        categoria_uso: 'Venta',
+        unidad_medida: 'unidades'
     });
 
-    // Search and filter states
-    const [searchTerm, setSearchTerm] = useState('');
-    const [filterCategory, setFilterCategory] = useState('');
-    const [filterStatus, setFilterStatus] = useState('');
-    const [filterStock, setFilterStock] = useState('');
-
     useEffect(() => {
-        fetchProducts();
-        fetchCategories();
+        loadInitialData();
     }, []);
 
-    const fetchCategories = async () => {
+    const loadInitialData = async () => {
+        setLoading(true);
         try {
-            const response = await fetch('http://localhost:8080/api/categorias');
-            const data = await response.json();
-            setCategories(data);
-        } catch (error) {
-            console.error('Error fetching categories:', error);
-        }
-    };
+            const [resP, resC] = await Promise.all([
+                fetch(`${API_BASE}/products`),
+                fetch(`${API_BASE}/categories`)
+            ]);
 
-    const fetchProducts = async () => {
-        try {
-            const response = await fetch('http://localhost:8080/api/productos');
-            const data = await response.json();
-            setProducts(data);
+            if (resP.ok) {
+                const dataP = await resP.json();
+                setProducts(Array.isArray(dataP) ? dataP : []);
+            }
+            if (resC.ok) {
+                const dataC = await resC.json();
+                setCategories(Array.isArray(dataC) ? dataC : []);
+            }
         } catch (error) {
-            console.error('Error fetching products:', error);
+            console.error("Error conectando con el servidor:", error);
+        } finally {
+            setLoading(false);
         }
-    };
-
-    const formatCOP = (value) => {
-        const price = value < 1000 ? value * 1000 : value;
-        return new Intl.NumberFormat('es-CO', {
-            style: 'currency',
-            currency: 'COP',
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0
-        }).format(price);
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const url = editingProduct
-            ? `http://localhost:8080/api/productos/${editingProduct.id}`
-            : 'http://localhost:8080/api/productos';
-        const method = editingProduct ? 'PUT' : 'POST';
+        
+        // 1. VALIDACIÓN: Evita enviar si no hay categoría seleccionada
+        if (!formData.id_categoria) {
+            Swal.fire('Atención', 'Por favor selecciona una categoría', 'warning');
+            return;
+        }
+
+        const id = editingProduct?.id_producto;
+        const url = id ? `${API_BASE}/products/${id}` : `${API_BASE}/products`;
+        const method = id ? 'PUT' : 'POST';
+
+        const payload = {
+            ...formData,
+            precio_venta: parseFloat(formData.precio_venta) || 0,
+            stock: parseInt(formData.stock) || 0,
+            stock_min: parseInt(formData.stock_min) || 5,
+            // 2. CORRECCIÓN: Forzamos que el ID de categoría sea un número para la BD
+            id_categoria: parseInt(formData.id_categoria)
+        };
 
         try {
             const response = await fetch(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...formData,
-                    idCategoria: parseInt(formData.idCategoria),
-                    stock: parseInt(formData.stock),
-                    stockMin: parseInt(formData.stockMin || 0),
-                    stockMax: parseInt(formData.stockMax || 0),
-                    precioCompra: parseFloat(formData.precioCompra || 0),
-                    precioVenta: parseFloat(formData.precioVenta),
-                    imagen: formData.imagen || null
-                })
+                body: JSON.stringify(payload)
             });
 
             if (response.ok) {
-                fetchProducts();
+                Swal.fire('¡Éxito!', id ? 'Producto actualizado' : 'Producto creado', 'success');
                 resetForm();
-                alert('Producto guardado exitosamente');
+                loadInitialData();
             } else {
-                const error = await response.text();
-                alert('Error: ' + error);
+                const err = await response.json();
+                Swal.fire('Error', err.error || 'No se pudo guardar', 'error');
             }
         } catch (error) {
-            console.error('Error saving product:', error);
-            alert('Error al guardar producto');
+            Swal.fire('Error', 'Falla de conexión con Flask', 'error');
         }
     };
 
     const handleDelete = async (id) => {
-        if (window.confirm('¿Estás seguro de eliminar este producto?')) {
+        // 3. SEGURIDAD: Validar que el ID exista antes de intentar borrar
+        if (!id) return;
+
+        const result = await Swal.fire({
+            title: '¿Eliminar producto?',
+            text: "Esta acción no se puede deshacer",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            confirmButtonText: 'Sí, borrar',
+            cancelButtonText: 'Cancelar'
+        });
+
+        if (result.isConfirmed) {
             try {
-                const response = await fetch(`http://localhost:8080/api/productos/${id}`, {
-                    method: 'DELETE'
+                const response = await fetch(`${API_BASE}/products/${id}`, { 
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json' }
                 });
+
                 if (response.ok) {
-                    fetchProducts();
-                    alert('Producto eliminado');
+                    Swal.fire('Borrado', 'El producto ha sido eliminado', 'success');
+                    loadInitialData();
+                } else {
+                    const err = await response.json();
+                    Swal.fire('Error', err.error || 'No se pudo eliminar', 'error');
                 }
             } catch (error) {
-                console.error('Error deleting product:', error);
+                Swal.fire('Error', 'Error de red al intentar borrar', 'error');
             }
         }
     };
 
-    const handleEdit = (product) => {
-        setEditingProduct(product);
+    const handleEdit = (p) => {
+        setEditingProduct(p);
         setFormData({
-            nombreProducto: product.nombreProducto,
-            stock: product.stock,
-            stockMin: product.stockMin || '',
-            stockMax: product.stockMax || '',
-            precioCompra: product.precioCompra || '',
-            precioVenta: product.precioVenta,
-            estado: product.estado,
-            idCategoria: product.categoria?.id || '',
-            imagen: product.imagen || ''
+            nombre_producto: p.nombre_producto || '',
+            stock: p.stock || 0,
+            stock_min: p.stock_min || 5,
+            precio_venta: p.precio_venta || 0,
+            estado: p.estado || 'Activo',
+            id_categoria: p.id_categoria || '', // Se cargará el ID correcto en el select
+            imagen: p.imagen || '',
+            tipo_producto: p.tipo_producto || 'Insumo',
+            categoria_uso: p.categoria_uso || 'Venta',
+            unidad_medida: p.unidad_medida || 'unidades'
         });
         setShowForm(true);
+        window.scrollTo(0, 0); // Sube la pantalla al formulario
     };
 
     const resetForm = () => {
-        setShowForm(false);
         setEditingProduct(null);
+        setShowForm(false);
         setFormData({
-            nombreProducto: '',
-            stock: '',
-            stockMin: '',
-            stockMax: '',
-            precioCompra: '',
-            precioVenta: '',
-            estado: 'Activo',
-            idCategoria: '',
-            imagen: ''
+            nombre_producto: '', stock: 0, stock_min: 5, precio_venta: 0,
+            estado: 'Activo', id_categoria: '', imagen: '',
+            tipo_producto: 'Insumo', categoria_uso: 'Venta', unidad_medida: 'unidades'
         });
-    };
-
-    const getFilteredProducts = () => {
-        return products.filter(product => {
-            const matchesSearch = product.nombreProducto.toLowerCase().includes(searchTerm.toLowerCase());
-            const matchesCategory = filterCategory === '' || product.categoria?.id === parseInt(filterCategory);
-            const matchesStatus = filterStatus === '' || product.estado === filterStatus;
-            let matchesStock = true;
-            if (filterStock === 'bajo') {
-                matchesStock = product.stock < (product.stockMin || 10);
-            } else if (filterStock === 'normal') {
-                matchesStock = product.stock >= (product.stockMin || 10);
-            }
-            return matchesSearch && matchesCategory && matchesStatus && matchesStock;
-        });
-    };
-
-    const clearFilters = () => {
-        setSearchTerm('');
-        setFilterCategory('');
-        setFilterStatus('');
-        setFilterStock('');
     };
 
     return (
-        <div className="container-fluid animate-fade-in">
+        <div className="container mt-4 pb-5">
             <div className="d-flex justify-content-between align-items-center mb-4">
-                <h2 className="mb-0">Gestión de Productos</h2>
-                <button
-                    className="btn btn-primary rounded-pill px-4 shadow-sm"
-                    onClick={() => setShowForm(!showForm)}
+                <h2 className="fw-bold">Gestión de Productos 🍔</h2>
+                <button 
+                    className={`btn ${showForm ? 'btn-danger' : 'btn-warning text-white'} rounded-pill px-4 shadow-sm`} 
+                    onClick={() => showForm ? resetForm() : setShowForm(true)}
                 >
-                    <i className={`bi ${showForm ? 'bi-x-lg' : 'bi-plus-lg'} me-2`}></i>
-                    {showForm ? 'Cancelar' : 'Nuevo Producto'}
+                    {showForm ? '✖ Cancelar' : '➕ Nuevo Producto'}
                 </button>
             </div>
 
-            {/* Search and Filters */}
-            <div className="glass-panel p-4 rounded-4 mb-4">
-                <div className="row g-3">
-                    <div className="col-md-4">
-                        <div className="input-group">
-                            <span className="input-group-text bg-transparent border-end-0">
-                                <i className="bi bi-search text-muted"></i>
-                            </span>
-                            <input
-                                type="text"
-                                className="form-control border-start-0 ps-0"
-                                placeholder="Buscar por nombre..."
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                            />
-                        </div>
-                    </div>
-                    <div className="col-md-2">
-                        <select
-                            className="form-select"
-                            value={filterCategory}
-                            onChange={(e) => setFilterCategory(e.target.value)}
-                        >
-                            <option value="">Todas las categorías</option>
-                            {categories.map(cat => (
-                                <option key={cat.id} value={cat.id}>{cat.nombreCategoria}</option>
-                            ))}
-                        </select>
-                    </div>
-                    <div className="col-md-2">
-                        <select
-                            className="form-select"
-                            value={filterStatus}
-                            onChange={(e) => setFilterStatus(e.target.value)}
-                        >
-                            <option value="">Todos los estados</option>
-                            <option value="Activo">Activo</option>
-                            <option value="Inactivo">Inactivo</option>
-                        </select>
-                    </div>
-                    <div className="col-md-2">
-                        <select
-                            className="form-select"
-                            value={filterStock}
-                            onChange={(e) => setFilterStock(e.target.value)}
-                        >
-                            <option value="">Todos los stocks</option>
-                            <option value="bajo">Stock Bajo</option>
-                            <option value="normal">Stock Normal</option>
-                        </select>
-                    </div>
-                    <div className="col-md-2">
-                        <button
-                            className="btn btn-outline-secondary w-100"
-                            onClick={clearFilters}
-                        >
-                            <i className="bi bi-x-circle me-1"></i>
-                            Limpiar
-                        </button>
-                    </div>
-                </div>
-                <div className="mt-3 text-muted small">
-                    <i className="bi bi-info-circle me-1"></i>
-                    Mostrando {getFilteredProducts().length} de {products.length} productos
-                </div>
-            </div>
-
             {showForm && (
-                <div className="glass-panel p-4 rounded-4 mb-4 animate-fade-in">
-                    <h4 className="mb-4">{editingProduct ? 'Editar Producto' : 'Nuevo Producto'}</h4>
+                <div className="card p-4 shadow-sm mb-4 border-0 rounded-4 animate__animated animate__fadeIn">
                     <form onSubmit={handleSubmit}>
                         <div className="row g-3">
                             <div className="col-md-6">
-                                <label className="form-label small text-muted">Nombre del Producto *</label>
-                                <input
-                                    type="text"
-                                    className="form-control"
-                                    value={formData.nombreProducto}
-                                    onChange={(e) => setFormData({ ...formData, nombreProducto: e.target.value })}
-                                    required
-                                />
+                                <label className="form-label fw-bold">Nombre del Producto</label>
+                                <input type="text" className="form-control" value={formData.nombre_producto} onChange={e => setFormData({...formData, nombre_producto: e.target.value})} required />
+                            </div>
+                            <div className="col-md-3">
+                                <label className="form-label fw-bold">Precio Venta</label>
+                                <input type="number" step="0.01" className="form-control" value={formData.precio_venta} onChange={e => setFormData({...formData, precio_venta: e.target.value})} required />
+                            </div>
+                            <div className="col-md-3">
+                                <label className="form-label fw-bold">Stock Actual</label>
+                                <input type="number" className="form-control" value={formData.stock} onChange={e => setFormData({...formData, stock: e.target.value})} required />
                             </div>
                             <div className="col-md-6">
-                                <label className="form-label small text-muted">Categoría *</label>
-                                <select
-                                    className="form-select"
-                                    value={formData.idCategoria}
-                                    onChange={(e) => setFormData({ ...formData, idCategoria: e.target.value })}
+                                <label className="form-label fw-bold">Categoría</label>
+                                <select 
+                                    className="form-select border-2" 
+                                    style={{borderColor: '#ffc107'}}
+                                    value={formData.id_categoria} 
+                                    onChange={e => setFormData({...formData, id_categoria: e.target.value})} 
                                     required
                                 >
-                                    <option value="">Seleccionar categoría...</option>
-                                    {categories.map(cat => (
-                                        <option key={cat.id} value={cat.id}>
-                                            {cat.nombreCategoria}
-                                        </option>
+                                    <option value="">Seleccione una categoría...</option>
+                                    {categories.map(c => (
+                                        <option key={c.id_categoria} value={c.id_categoria}>{c.nombre_categoria}</option>
                                     ))}
                                 </select>
                             </div>
                             <div className="col-md-6">
-                                <label className="form-label small text-muted">URL de Imagen</label>
-                                <input
-                                    type="url"
-                                    className="form-control"
-                                    value={formData.imagen}
-                                    onChange={(e) => setFormData({ ...formData, imagen: e.target.value })}
-                                    placeholder="https://ejemplo.com/imagen.jpg"
-                                />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small text-muted">Estado *</label>
-                                <select
-                                    className="form-select"
-                                    value={formData.estado}
-                                    onChange={(e) => setFormData({ ...formData, estado: e.target.value })}
-                                    required
-                                >
+                                <label className="form-label fw-bold">Estado</label>
+                                <select className="form-select" value={formData.estado} onChange={e => setFormData({...formData, estado: e.target.value})}>
                                     <option value="Activo">Activo</option>
                                     <option value="Inactivo">Inactivo</option>
                                 </select>
                             </div>
-                            <div className="col-md-4">
-                                <label className="form-label small text-muted">Precio Compra (COP)</label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    className="form-control"
-                                    value={formData.precioCompra}
-                                    onChange={(e) => setFormData({ ...formData, precioCompra: e.target.value })}
-                                    placeholder="0"
-                                />
+                            <div className="col-12 mt-3">
+                                <button type="submit" className="btn btn-success w-100 py-2 fw-bold shadow-sm">
+                                    {editingProduct ? 'ACTUALIZAR DATOS' : 'GUARDAR PRODUCTO'}
+                                </button>
                             </div>
-                            <div className="col-md-4">
-                                <label className="form-label small text-muted">Precio Venta (COP) *</label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    className="form-control"
-                                    value={formData.precioVenta}
-                                    onChange={(e) => setFormData({ ...formData, precioVenta: e.target.value })}
-                                    required
-                                />
-                            </div>
-                            <div className="col-md-4">
-                                <label className="form-label small text-muted">Stock *</label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    className="form-control"
-                                    value={formData.stock}
-                                    onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
-                                    required
-                                />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small text-muted">Stock Mínimo</label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    className="form-control"
-                                    value={formData.stockMin}
-                                    onChange={(e) => setFormData({ ...formData, stockMin: e.target.value })}
-                                    placeholder="0"
-                                />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small text-muted">Stock Máximo</label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    className="form-control"
-                                    value={formData.stockMax}
-                                    onChange={(e) => setFormData({ ...formData, stockMax: e.target.value })}
-                                    placeholder="0"
-                                />
-                            </div>
-                        </div>
-                        <div className="mt-4 d-flex gap-2 justify-content-end">
-                            <button type="button" className="btn btn-light" onClick={resetForm}>
-                                Cancelar
-                            </button>
-                            <button type="submit" className="btn btn-success px-4">
-                                {editingProduct ? 'Actualizar' : 'Crear'} Producto
-                            </button>
                         </div>
                     </form>
                 </div>
             )}
 
-            <div className="glass-panel rounded-4 overflow-hidden">
-                <div className="table-responsive">
-                    <table className="table table-hover mb-0 align-middle">
-                        <thead className="bg-light bg-opacity-50">
-                            <tr>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase">Producto</th>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase">Categoría</th>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase">Precio</th>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase">Stock</th>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase">Estado</th>
-                                <th className="border-0 px-4 py-3 text-muted small text-uppercase text-end">Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {getFilteredProducts().map((product) => (
-                                <tr key={product.id}>
-                                    <td className="px-4 py-3">
-                                        <div className="d-flex align-items-center">
-                                            {product.imagen && (
-                                                <img src={product.imagen} alt="" className="rounded-3 me-3 object-fit-cover" style={{ width: 40, height: 40 }} />
-                                            )}
-                                            <div>
-                                                <div className="fw-bold">{product.nombreProducto}</div>
-                                                <div className="small text-muted">ID: {product.id}</div>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-3">
-                                        <span className="badge bg-light text-dark border">
-                                            {product.categoria?.nombreCategoria || 'N/A'}
-                                        </span>
-                                    </td>
-                                    <td className="px-4 py-3 fw-medium">{formatCOP(product.precioVenta)}</td>
-                                    <td className="px-4 py-3">
-                                        <div className="d-flex align-items-center">
-                                            <div className={`rounded-circle me-2 ${product.stock < 10 ? 'bg-danger' : 'bg-success'}`} style={{ width: 8, height: 8 }}></div>
-                                            {product.stock}
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-3">
-                                        <span className={`badge rounded-pill ${product.estado === 'Activo' ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary'}`}>
-                                            {product.estado}
-                                        </span>
-                                    </td>
-                                    <td className="px-4 py-3 text-end">
-                                        <button
-                                            className="btn btn-sm btn-light me-2"
-                                            onClick={() => handleEdit(product)}
-                                            title="Editar"
-                                        >
-                                            <i className="bi bi-pencil"></i>
-                                        </button>
-                                        <button
-                                            className="btn btn-sm btn-light text-danger"
-                                            onClick={() => handleDelete(product.id)}
-                                            title="Eliminar"
-                                        >
-                                            <i className="bi bi-trash"></i>
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+            <div className="table-responsive shadow-sm rounded-4 overflow-hidden bg-white">
+                <table className="table table-hover align-middle mb-0">
+                    <thead className="table-dark">
+                        <tr>
+                            <th className="ps-4">Producto</th>
+                            <th>Categoría</th>
+                            <th>Precio</th>
+                            <th>Stock</th>
+                            <th>Estado</th>
+                            <th className="text-center">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {loading ? (
+                            <tr><td colSpan="6" className="text-center py-5">Cargando inventario...</td></tr>
+                        ) : products.length === 0 ? (
+                            <tr><td colSpan="6" className="text-center py-5">No hay productos registrados.</td></tr>
+                        ) : (
+                            products.map(p => {
+                                const valorPrecio = p.precio_venta || p.precio || 0;
+                                const catName = categories.find(c => c.id_categoria === p.id_categoria)?.nombre_categoria || 'General';
+
+                                return (
+                                    <tr key={p.id_producto}>
+                                        <td className="ps-4 fw-bold">{p.nombre_producto}</td>
+                                        <td><span className="badge bg-light text-dark border">{catName}</span></td>
+                                        <td className="text-success fw-bold">
+                                            ${parseFloat(valorPrecio).toLocaleString('es-CO', { minimumFractionDigits: 0 })}
+                                        </td>
+                                        <td>
+                                            <span className={`badge rounded-pill ${p.stock <= (p.stock_min || 5) ? 'bg-danger' : 'bg-primary'}`}>
+                                                {p.stock} uds
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <span className={`badge ${p.estado === 'Activo' ? 'bg-success' : 'bg-secondary'}`}>
+                                                {p.estado}
+                                            </span>
+                                        </td>
+                                        <td className="text-center">
+                                            <button className="btn btn-sm btn-outline-primary me-2 border-0" onClick={() => handleEdit(p)}>✏️ Editar</button>
+                                            <button className="btn btn-sm btn-outline-danger border-0" onClick={() => handleDelete(p.id_producto)}>🗑️ Borrar</button>
+                                        </td>
+                                    </tr>
+                                );
+                            })
+                        )}
+                    </tbody>
+                </table>
             </div>
         </div>
     );

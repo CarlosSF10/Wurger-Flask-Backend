@@ -1,60 +1,26 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useAuth } from './AuthContext'; // Importamos el auth para saber qué carrito cargar
 
 const CartContext = createContext();
 
 export const CartProvider = ({ children }) => {
+    const { user } = useAuth(); // Obtenemos el usuario del contexto de Auth
     const [cart, setCart] = useState([]);
-    const [userId, setUserId] = useState(null);
 
+    // Cargar el carrito cuando el usuario cambie o la app inicie
     useEffect(() => {
-        const storedUser = localStorage.getItem('usuario');
-        if (storedUser) {
-            const user = JSON.parse(storedUser);
-            setUserId(user.id);
+        if (user?.id) {
             const storedCart = localStorage.getItem(`cart_${user.id}`);
-            if (storedCart) {
-                setCart(JSON.parse(storedCart));
-            } else {
-                setCart([]);
-            }
-        } else {
-            setUserId(null);
-            setCart([]);
+            setCart(storedCart ? JSON.parse(storedCart) : []);
         }
-    }, []);
+    }, [user]);
 
+    // Guardar el carrito automáticamente cuando cambie
     useEffect(() => {
-        if (userId) {
-            localStorage.setItem(`cart_${userId}`, JSON.stringify(cart));
+        if (user?.id) {
+            localStorage.setItem(`cart_${user.id}`, JSON.stringify(cart));
         }
-    }, [cart, userId]);
-
-    // Listen for login/logout changes
-    useEffect(() => {
-        const handleStorageChange = () => {
-            const storedUser = localStorage.getItem('usuario');
-            if (storedUser) {
-                const user = JSON.parse(storedUser);
-                if (user.id !== userId) {
-                    setUserId(user.id);
-                    const storedCart = localStorage.getItem(`cart_${user.id}`);
-                    setCart(storedCart ? JSON.parse(storedCart) : []);
-                }
-            } else {
-                setUserId(null);
-                setCart([]);
-            }
-        };
-
-        window.addEventListener('storage', handleStorageChange);
-        // Custom event for same-tab login/logout
-        window.addEventListener('user-login', handleStorageChange);
-
-        return () => {
-            window.removeEventListener('storage', handleStorageChange);
-            window.removeEventListener('user-login', handleStorageChange);
-        };
-    }, [userId]);
+    }, [cart, user]);
 
     const addToCart = (product) => {
         setCart((prevCart) => {
@@ -66,6 +32,7 @@ export const CartProvider = ({ children }) => {
                         : item
                 );
             }
+            // Importante: El Dashboard debe enviar 'precio'
             return [...prevCart, { ...product, quantity: 1 }];
         });
     };
@@ -85,10 +52,12 @@ export const CartProvider = ({ children }) => {
 
     const clearCart = () => {
         setCart([]);
+        if (user?.id) localStorage.removeItem(`cart_${user.id}`);
     };
 
     const getCartTotal = () => {
-        return cart.reduce((total, item) => total + item.precio * item.quantity, 0);
+        // Usamos Number() para evitar que sume strings
+        return cart.reduce((total, item) => total + (Number(item.precio) * item.quantity), 0);
     };
 
     return (

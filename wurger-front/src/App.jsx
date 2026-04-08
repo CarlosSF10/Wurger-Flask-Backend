@@ -12,8 +12,6 @@ function App() {
         <Route path="/" element={<Navigate to="/login" />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
-
-        {/* Rutas Nuevas */}
         <Route path="/menu" element={<Menu />} />
         <Route path="/client-dashboard" element={<ClientDashboard />} />
         <Route path="/admin" element={<Admin />} />

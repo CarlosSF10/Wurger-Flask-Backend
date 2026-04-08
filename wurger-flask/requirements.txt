@@ -1,0 +1,8 @@
+flask                       # Reemplaza spring-boot-starter-web
+flask-sqlalchemy            # Reemplaza spring-boot-starter-data-jpa
+mysqlclient                 # Reemplaza mysql-connector-j
+flask-smorest               # Reemplaza Swagger / OpenAPI (SpringDoc)
+pydantic                    # Reemplaza Validation y Lombok (para modelos de datos)
+flask-jwt-extended          # Reemplaza Spring Security (para autenticación JWT)
+python-dotenv               # Reemplaza la gestión de properties
+flask-migrate               # Reemplaza el hibernate.ddl-auto=update

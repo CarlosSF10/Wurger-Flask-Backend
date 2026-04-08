@@ -30,6 +30,7 @@ ChartJS.register(
 const Reports = () => {
     const [sales, setSales] = useState([]);
     const [products, setProducts] = useState([]);
+    
     const getLocalDateString = (date) => {
         const year = date.getFullYear();
         const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -48,15 +49,16 @@ const Reports = () => {
 
     const fetchData = async () => {
         try {
+            // CORRECCIÓN: Ajustadas las rutas a tus blueprints de Flask
             const [salesRes, productsRes] = await Promise.all([
-                fetch('http://localhost:8080/api/ventas'),
-                fetch('http://localhost:8080/api/productos')
+                fetch('http://localhost:5000/api/products/history'), // Cambiaremos esto en el backend abajo
+                fetch('http://localhost:5000/api/products')
             ]);
             const salesData = await salesRes.json();
             const productsData = await productsRes.json();
 
-            setSales(salesData);
-            setProducts(productsData);
+            setSales(Array.isArray(salesData) ? salesData : []);
+            setProducts(Array.isArray(productsData) ? productsData : []);
         } catch (error) {
             console.error('Error fetching data:', error);
         }
@@ -81,7 +83,8 @@ const Reports = () => {
 
     const getTotalRevenue = () => {
         return getFilteredSales().reduce((sum, sale) => {
-            const val = parseFloat(sale.totalVenta || sale.total);
+            // CORRECCIÓN: Coincidir con total_venta del Pedido en Python
+            const val = parseFloat(sale.total_venta || sale.total || 0);
             return sum + (isNaN(val) ? 0 : val);
         }, 0);
     };
@@ -94,17 +97,13 @@ const Reports = () => {
             if (Array.isArray(sale.detalles)) {
                 sale.detalles.forEach(detalle => {
                     if (!detalle || !detalle.producto) return;
-
-                    const productId = detalle.producto.id;
-                    const productName = detalle.producto.nombreProducto || detalle.producto.nombre || 'Desconocido';
+                    // CORRECCIÓN: id_producto es lo que usas en el modelo
+                    const productId = detalle.producto.id_producto || detalle.producto.id;
+                    const productName = detalle.producto.nombre_producto || 'Desconocido';
 
                     if (productId) {
                         if (!productSales[productId]) {
-                            productSales[productId] = {
-                                name: productName,
-                                quantity: 0,
-                                revenue: 0
-                            };
+                            productSales[productId] = { name: productName, quantity: 0, revenue: 0 };
                         }
                         const qty = parseInt(detalle.cantidad) || 0;
                         const sub = parseFloat(detalle.subtotal) || 0;
@@ -132,204 +131,86 @@ const Reports = () => {
 
     const formatCOP = (value) => {
         if (value === null || value === undefined || isNaN(value)) return '$ 0';
-        const price = value < 1000 ? value * 1000 : value;
         return new Intl.NumberFormat('es-CO', {
-            style: 'currency',
-            currency: 'COP',
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0
-        }).format(price);
+            style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 0
+        }).format(value);
     };
 
     const downloadPDF = async () => {
         try {
             const jsPDF = (await import('jspdf')).default;
             const autoTable = (await import('jspdf-autotable')).default;
-
             const doc = new jsPDF();
-
-            doc.setFontSize(22);
+            doc.setFontSize(20);
             doc.setTextColor(244, 123, 32);
-            doc.text('Reporte de Ventas - Wurger', 15, 25);
-
-            doc.setFontSize(11);
+            doc.text('WURGER - Reporte de Gestión', 15, 20);
+            doc.setFontSize(10);
             doc.setTextColor(100, 100, 100);
-            doc.text(`Período: ${dateRange.start} a ${dateRange.end}`, 15, 35);
-
-            doc.setFillColor(245, 245, 245);
-            doc.rect(15, 45, 180, 20, 'F');
-            doc.setFontSize(13);
-            doc.setTextColor(40, 40, 40);
-            doc.text(`Total Ventas: ${formatCOP(getTotalRevenue())}`, 20, 54);
-            doc.text(`Número de Ventas: ${getFilteredSales().length}`, 20, 61);
-
-            doc.setFontSize(16);
-            doc.setTextColor(244, 123, 32);
-            doc.text('Productos Más Vendidos', 15, 75);
+            doc.text(`Generado el: ${new Date().toLocaleString()}`, 15, 28);
+            doc.text(`Rango: ${dateRange.start} hasta ${dateRange.end}`, 15, 33);
 
             autoTable(doc, {
-                startY: 80,
-                head: [['Producto', 'Cantidad Vendida', 'Ingresos']],
-                body: getBestSellingProducts().map(p => [
-                    p.name,
-                    p.quantity,
-                    formatCOP(p.revenue)
-                ]),
-                theme: 'grid',
-                headStyles: {
-                    fillColor: [244, 123, 32],
-                    textColor: [255, 255, 255],
-                    fontSize: 11,
-                    fontStyle: 'bold'
-                },
-                styles: {
-                    fontSize: 10,
-                    cellPadding: 5
-                },
-                alternateRowStyles: {
-                    fillColor: [250, 250, 250]
-                }
+                startY: 40,
+                head: [['Métrica', 'Valor']],
+                body: [
+                    ['Total Ingresos', formatCOP(getTotalRevenue())],
+                    ['Total Pedidos', getFilteredSales().length.toString()],
+                    ['Ticket Promedio', formatCOP(getFilteredSales().length > 0 ? getTotalRevenue() / getFilteredSales().length : 0)]
+                ],
+                theme: 'striped',
+                headStyles: { fillColor: [40, 40, 40] }
             });
 
-            const finalY = doc.lastAutoTable.finalY + 15;
-            doc.setFontSize(16);
-            doc.setTextColor(244, 123, 32);
-            doc.text('Ventas por Estado', 15, finalY);
-
+            doc.setFontSize(14);
+            doc.text('Top Productos Vendidos', 15, doc.lastAutoTable.finalY + 15);
             autoTable(doc, {
-                startY: finalY + 5,
-                head: [['Estado', 'Cantidad']],
-                body: Object.entries(getSalesByStatus()).map(([status, count]) => [status, count]),
-                theme: 'grid',
-                headStyles: {
-                    fillColor: [244, 123, 32],
-                    textColor: [255, 255, 255],
-                    fontSize: 11,
-                    fontStyle: 'bold'
-                },
-                styles: {
-                    fontSize: 10,
-                    cellPadding: 5
-                },
-                alternateRowStyles: {
-                    fillColor: [250, 250, 250]
-                }
+                startY: doc.lastAutoTable.finalY + 20,
+                head: [['Producto', 'Cant.', 'Ingresos']],
+                body: getBestSellingProducts().map(p => [p.name, p.quantity, formatCOP(p.revenue)]),
+                headStyles: { fillColor: [244, 123, 32] }
             });
 
-            doc.save(`reporte-ventas-wurger-${dateRange.start}.pdf`);
-
-        } catch (error) {
-            console.error('Error completo al generar PDF:', error);
-            alert(`Error al generar el PDF: ${error.message}`);
-        }
+            doc.save(`Wurger_Reporte_${dateRange.start}.pdf`);
+        } catch (error) { console.error('Error PDF:', error); }
     };
 
     const downloadExcel = async () => {
         try {
             const ExcelJS = await import('exceljs');
             const { saveAs } = await import('file-saver');
-
             const workbook = new ExcelJS.Workbook();
             const worksheet = workbook.addWorksheet('Ventas');
-
-            try {
-                const response = await fetch('/logo.png');
-                const blob = await response.blob();
-                const reader = new FileReader();
-                const base64 = await new Promise((resolve) => {
-                    reader.onloadend = () => resolve(reader.result.split(',')[1]);
-                    reader.readAsDataURL(blob);
+            worksheet.columns = [
+                { header: 'ID', key: 'id', width: 10 },
+                { header: 'Fecha', key: 'fecha', width: 20 },
+                { header: 'Estado', key: 'estado', width: 15 },
+                { header: 'Total', key: 'total', width: 15 }
+            ];
+            getFilteredSales().forEach(sale => {
+                worksheet.addRow({
+                    id: sale.id_pedido || sale.id,
+                    fecha: new Date(sale.fecha).toLocaleDateString(),
+                    estado: sale.estado,
+                    total: sale.total_venta
                 });
-
-                const logoId = workbook.addImage({
-                    base64: base64,
-                    extension: 'png',
-                });
-                worksheet.addImage(logoId, 'A1:B4');
-            } catch (e) {
-                console.warn('Logo not loaded');
-            }
-
-            worksheet.mergeCells('A6:F6');
-            worksheet.getCell('A6').value = 'Reporte de Ventas - Wurger';
-            worksheet.getCell('A6').font = { size: 16, bold: true, color: { argb: 'FFF47B20' } };
-            worksheet.getCell('A6').alignment = { horizontal: 'center' };
-
-            worksheet.mergeCells('A7:F7');
-            worksheet.getCell('A7').value = `Período: ${dateRange.start} a ${dateRange.end}`;
-            worksheet.getCell('A7').alignment = { horizontal: 'center' };
-            worksheet.getCell('A7').font = { size: 11 };
-
-            worksheet.getCell('A9').value = 'Total Ventas:';
-            worksheet.getCell('A9').font = { bold: true };
-            worksheet.getCell('B9').value = formatCOP(getTotalRevenue());
-            worksheet.getCell('A10').value = 'Número de Ventas:';
-            worksheet.getCell('A10').font = { bold: true };
-            worksheet.getCell('B10').value = getFilteredSales().length;
-
-            worksheet.getCell('A12').value = 'Productos Más Vendidos';
-            worksheet.getCell('A12').font = { size: 14, bold: true, color: { argb: 'FFF47B20' } };
-
-            worksheet.getRow(13).values = ['Producto', 'Cantidad', 'Ingresos'];
-            worksheet.getRow(13).font = { bold: true };
-            worksheet.getRow(13).fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FFF47B20' }
-            };
-            worksheet.getRow(13).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-
-            let currentRow = 14;
-            getBestSellingProducts().forEach(p => {
-                worksheet.getRow(currentRow).values = [p.name, p.quantity, formatCOP(p.revenue)];
-                currentRow++;
             });
-
-            worksheet.columns.forEach(column => {
-                column.width = 25;
-            });
-
             const buffer = await workbook.xlsx.writeBuffer();
-            saveAs(new Blob([buffer]), `reporte-ventas-wurger-${dateRange.start}.xlsx`);
-        } catch (error) {
-            console.error('Error generating Excel:', error);
-            alert('Error al generar el Excel. Por favor intenta de nuevo.');
-        }
+            saveAs(new Blob([buffer]), `Ventas_Wurger_${dateRange.start}.xlsx`);
+        } catch (error) { console.error('Error Excel:', error); }
     };
 
     const downloadCSV = () => {
         const filtered = getFilteredSales();
-        if (filtered.length === 0) {
-            alert("No hay datos para exportar");
-            return;
-        }
-
-        let csvContent = "data:text/csv;charset=utf-8,";
-        csvContent += "ID Venta,Fecha,Cliente,Estado,Total,Productos\n";
-
-        filtered.forEach(sale => {
-            const productos = sale.detalles?.map(d =>
-                `${d.cantidad}x ${d.producto?.nombreProducto || 'Producto'}`
-            ).join('; ') || '';
-
-            const row = [
-                sale.id,
-                new Date(sale.fecha).toLocaleDateString(),
-                sale.usuario?.email || 'N/A',
-                sale.estado,
-                (sale.totalVenta || sale.total || 0),
-                `"${productos}"`
-            ].join(",");
-            csvContent += row + "\n";
+        let csvContent = "data:text/csv;charset=utf-8,ID,Fecha,Estado,Total\n";
+        filtered.forEach(s => {
+            csvContent += `${s.id_pedido},${s.fecha},${s.estado},${s.total_venta}\n`;
         });
-
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement("a");
         link.setAttribute("href", encodedUri);
-        link.setAttribute("download", `reporte_ventas_${dateRange.start}_${dateRange.end}.csv`);
+        link.setAttribute("download", "reporte_wurger.csv");
         document.body.appendChild(link);
         link.click();
-        document.body.removeChild(link);
     };
 
     const filteredSales = getFilteredSales();
@@ -337,428 +218,121 @@ const Reports = () => {
     const bestSelling = getBestSellingProducts();
     const salesByStatus = getSalesByStatus();
 
-    // Chart configurations - Enhanced with gradients and glow
-    const isDarkMode = document.documentElement.getAttribute('data-theme') === 'dark';
-    const textColor = isDarkMode ? '#f8f9fa' : '#2B2D42';
-    const gridColor = isDarkMode ? 'rgba(255,159,28,0.1)' : 'rgba(0,0,0,0.08)';
-
-    // Chart 1: Sales by Status (Doughnut) - Enhanced
     const statusChartData = {
         labels: Object.keys(salesByStatus),
         datasets: [{
             data: Object.values(salesByStatus),
-            backgroundColor: [
-                'rgba(16, 185, 129, 0.85)',   // Verde - Completada
-                'rgba(245, 158, 11, 0.85)',   // Amarillo - Pendiente
-                'rgba(59, 130, 246, 0.85)',   // Azul - En Proceso
-                'rgba(239, 68, 68, 0.85)'     // Rojo - Cancelada
-            ],
-            borderColor: isDarkMode ? [
-                'rgba(16, 185, 129, 1)',
-                'rgba(245, 158, 11, 1)',
-                'rgba(59, 130, 246, 1)',
-                'rgba(239, 68, 68, 1)'
-            ] : [
-                'rgba(16, 185, 129, 1)',
-                'rgba(245, 158, 11, 1)',
-                'rgba(59, 130, 246, 1)',
-                'rgba(239, 68, 68, 1)'
-            ],
-            borderWidth: 3,
-            hoverOffset: 15,
-            hoverBorderWidth: 4
+            backgroundColor: ['#10B981', '#F59E0B', '#3B82F6', '#EF4444'],
+            borderWidth: 2
         }]
     };
 
-    const statusChartOptions = {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: {
-            animateRotate: true,
-            animateScale: true,
-            duration: 1500,
-            easing: 'easeInOutQuart'
-        },
-        plugins: {
-            legend: {
-                position: 'bottom',
-                labels: {
-                    color: textColor,
-                    padding: 20,
-                    font: { size: 13, weight: '600', family: 'Outfit' },
-                    usePointStyle: true,
-                    pointStyle: 'circle'
-                }
-            },
-            title: {
-                display: true,
-                text: 'Distribución de Pedidos por Estado',
-                color: textColor,
-                font: { size: 18, weight: 'bold', family: 'Outfit' },
-                padding: { bottom: 20 }
-            },
-            tooltip: {
-                backgroundColor: isDarkMode ? 'rgba(20, 25, 35, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-                titleColor: textColor,
-                bodyColor: textColor,
-                borderColor: isDarkMode ? 'rgba(255, 159, 28, 0.3)' : 'rgba(0, 0, 0, 0.1)',
-                borderWidth: 2,
-                padding: 12,
-                boxShadow: isDarkMode ? '0 0 20px rgba(255, 159, 28, 0.3)' : '0 4px 12px rgba(0,0,0,0.1)',
-                titleFont: { size: 14, weight: 'bold' },
-                bodyFont: { size: 13 }
-            }
-        }
-    };
-
-    // Chart 2: Best Selling Products (Bar) - Enhanced with gradient
     const productsChartData = {
         labels: bestSelling.map(p => p.name),
         datasets: [{
             label: 'Cantidad Vendida',
             data: bestSelling.map(p => p.quantity),
-            backgroundColor: isDarkMode
-                ? 'rgba(255, 159, 28, 0.85)'
-                : 'rgba(255, 159, 28, 0.75)',
-            borderColor: 'rgba(255, 159, 28, 1)',
-            borderWidth: 2,
-            borderRadius: 10,
-            hoverBackgroundColor: 'rgba(255, 159, 28, 1)',
-            hoverBorderWidth: 3
+            backgroundColor: 'rgba(255, 159, 28, 0.8)',
+            borderRadius: 8
         }]
     };
 
-    const productsChartOptions = {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: {
-            duration: 1500,
-            easing: 'easeInOutQuart'
-        },
-        plugins: {
-            legend: { display: false },
-            title: {
-                display: true,
-                text: 'Top 5 Productos Más Vendidos',
-                color: textColor,
-                font: { size: 18, weight: 'bold', family: 'Outfit' },
-                padding: { bottom: 20 }
-            },
-            tooltip: {
-                backgroundColor: isDarkMode ? 'rgba(20, 25, 35, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-                titleColor: textColor,
-                bodyColor: textColor,
-                borderColor: isDarkMode ? 'rgba(255, 159, 28, 0.3)' : 'rgba(0, 0, 0, 0.1)',
-                borderWidth: 2,
-                padding: 12,
-                titleFont: { size: 14, weight: 'bold' },
-                bodyFont: { size: 13 }
-            }
-        },
-        scales: {
-            x: {
-                ticks: {
-                    color: textColor,
-                    font: { size: 12, weight: '500' }
-                },
-                grid: {
-                    color: gridColor,
-                    drawBorder: false
-                },
-                border: { display: false }
-            },
-            y: {
-                ticks: {
-                    color: textColor,
-                    font: { size: 12, weight: '600' }
-                },
-                grid: { display: false },
-                border: { display: false }
-            }
-        }
-    };
-
-    // Chart 3: Sales Trend (Line) - Enhanced with gradient fill
     const getSalesTrend = () => {
         const monthlyData = {};
         const months = [];
-
-        // Get last 6 months
         for (let i = 5; i >= 0; i--) {
             const date = new Date();
             date.setMonth(date.getMonth() - i);
             const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-            const monthName = date.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
-            months.push(monthName);
+            months.push(date.toLocaleDateString('es-ES', { month: 'short' }));
             monthlyData[monthKey] = 0;
         }
-
-        // Aggregate sales by month
         sales.forEach(sale => {
-            if (!sale || !sale.fecha) return;
-            const saleDate = new Date(sale.fecha);
-            const monthKey = `${saleDate.getFullYear()}-${String(saleDate.getMonth() + 1).padStart(2, '0')}`;
-            if (monthlyData.hasOwnProperty(monthKey)) {
-                const val = parseFloat(sale.totalVenta || sale.total) || 0;
-                monthlyData[monthKey] += val;
-            }
+            const d = new Date(sale.fecha);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            if (monthlyData.hasOwnProperty(key)) monthlyData[key] += (parseFloat(sale.total_venta) || 0);
         });
-
-        return {
-            labels: months,
-            values: Object.values(monthlyData)
-        };
+        return { labels: months, values: Object.values(monthlyData) };
     };
 
-    const trendData = getSalesTrend();
+    const trend = getSalesTrend();
     const trendChartData = {
-        labels: trendData.labels,
+        labels: trend.labels,
         datasets: [{
-            label: 'Ventas (COP)',
-            data: trendData.values,
+            label: 'Ventas Mensuales',
+            data: trend.values,
+            borderColor: '#FF9F1C',
             fill: true,
-            backgroundColor: (context) => {
-                const ctx = context.chart.ctx;
-                const gradient = ctx.createLinearGradient(0, 0, 0, 350);
-                if (isDarkMode) {
-                    gradient.addColorStop(0, 'rgba(255, 159, 28, 0.4)');
-                    gradient.addColorStop(1, 'rgba(255, 159, 28, 0.05)');
-                } else {
-                    gradient.addColorStop(0, 'rgba(255, 159, 28, 0.3)');
-                    gradient.addColorStop(1, 'rgba(255, 159, 28, 0.02)');
-                }
-                return gradient;
-            },
-            borderColor: 'rgba(255, 159, 28, 1)',
-            borderWidth: 3,
             tension: 0.4,
-            pointBackgroundColor: 'rgba(255, 159, 28, 1)',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 3,
-            pointRadius: 6,
-            pointHoverRadius: 9,
-            pointHoverBackgroundColor: 'rgba(255, 159, 28, 1)',
-            pointHoverBorderWidth: 4,
-            shadowOffsetX: 0,
-            shadowOffsetY: 4,
-            shadowBlur: 10,
-            shadowColor: isDarkMode ? 'rgba(255, 159, 28, 0.5)' : 'rgba(0, 0, 0, 0.2)'
+            backgroundColor: 'rgba(255, 159, 28, 0.1)'
         }]
     };
 
-    const trendChartOptions = {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: {
-            duration: 1500,
-            easing: 'easeInOutQuart'
-        },
-        interaction: {
-            mode: 'index',
-            intersect: false
-        },
-        plugins: {
-            legend: { display: false },
-            title: {
-                display: true,
-                text: 'Tendencia de Ventas (Últimos 6 Meses)',
-                color: textColor,
-                font: { size: 18, weight: 'bold', family: 'Outfit' },
-                padding: { bottom: 20 }
-            },
-            tooltip: {
-                backgroundColor: isDarkMode ? 'rgba(20, 25, 35, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-                titleColor: textColor,
-                bodyColor: textColor,
-                borderColor: isDarkMode ? 'rgba(255, 159, 28, 0.3)' : 'rgba(0, 0, 0, 0.1)',
-                borderWidth: 2,
-                padding: 12,
-                titleFont: { size: 14, weight: 'bold' },
-                bodyFont: { size: 13 },
-                callbacks: {
-                    label: (context) => `Ventas: ${formatCOP(context.parsed.y)}`
-                }
-            }
-        },
-        scales: {
-            x: {
-                ticks: {
-                    color: textColor,
-                    font: { size: 12, weight: '500' }
-                },
-                grid: {
-                    color: gridColor,
-                    drawBorder: false
-                },
-                border: { display: false }
-            },
-            y: {
-                ticks: {
-                    color: textColor,
-                    font: { size: 12, weight: '500' },
-                    callback: (value) => formatCOP(value)
-                },
-                grid: {
-                    color: gridColor,
-                    drawBorder: false
-                },
-                border: { display: false }
-            }
-        }
-    };
-
     return (
-        <div className="container-fluid animate-fade-in">
+        <div className="container-fluid py-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
-                <h2 className="mb-0">Reportes y Estadísticas</h2>
+                <h2 className="fw-bold text-dark">Panel de Estadísticas 📊</h2>
                 <div className="btn-group shadow-sm">
-                    <button className="btn btn-danger" onClick={downloadPDF}>
-                        <i className="bi bi-file-pdf me-2"></i>PDF
-                    </button>
-                    <button className="btn btn-success" onClick={downloadExcel}>
-                        <i className="bi bi-file-excel me-2"></i>Excel
-                    </button>
-                    <button className="btn btn-secondary" onClick={downloadCSV}>
-                        <i className="bi bi-filetype-csv me-2"></i>CSV
-                    </button>
+                    <button className="btn btn-outline-danger" onClick={downloadPDF}>PDF</button>
+                    <button className="btn btn-outline-success" onClick={downloadExcel}>Excel</button>
+                    <button className="btn btn-outline-secondary" onClick={downloadCSV}>CSV</button>
                 </div>
             </div>
 
-            <div className="glass-panel p-4 rounded-4 mb-4">
-                <div className="row g-3 align-items-end">
-                    <div className="col-md-4">
-                        <label className="form-label small text-muted">Fecha Inicio</label>
-                        <input
-                            type="date"
-                            className="form-control"
-                            value={dateRange.start}
-                            onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
-                        />
+            <div className="glass-panel p-3 mb-4 rounded-4 shadow-sm bg-light">
+                <div className="row g-3 align-items-center">
+                    <div className="col-md-3">
+                        <label className="small text-muted d-block">Desde</label>
+                        <input type="date" className="form-control" value={dateRange.start} onChange={e => setDateRange({...dateRange, start: e.target.value})} />
                     </div>
-                    <div className="col-md-4">
-                        <label className="form-label small text-muted">Fecha Fin</label>
-                        <input
-                            type="date"
-                            className="form-control"
-                            value={dateRange.end}
-                            onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
-                        />
-                    </div>
-                    <div className="col-md-4">
-                        <div className="text-muted small mb-2">
-                            <i className="bi bi-info-circle me-1"></i>
-                            Filtrando datos por rango de fecha
-                        </div>
+                    <div className="col-md-3">
+                        <label className="small text-muted d-block">Hasta</label>
+                        <input type="date" className="form-control" value={dateRange.end} onChange={e => setDateRange({...dateRange, end: e.target.value})} />
                     </div>
                 </div>
             </div>
 
-            <div className="row mb-4 g-3">
-                <div className="col-sm-6 col-xl-3">
-                    <div className="glass-card h-100 p-4 text-white bg-primary bg-gradient" style={{ '--glass-bg': 'rgba(255,255,255,0.1)' }}>
-                        <h6 className="mb-2 opacity-75 small text-uppercase fw-bold">Total Ventas</h6>
-                        <h4 className="mb-0 fw-bold text-nowrap">{formatCOP(totalRevenue)}</h4>
+            <div className="row g-3 mb-4">
+                <div className="col-md-3">
+                    <div className="p-4 bg-primary text-white rounded-4 shadow-sm">
+                        <small className="text-uppercase opacity-75">Ventas Totales</small>
+                        <h3 className="mb-0 fw-bold">{formatCOP(totalRevenue)}</h3>
                     </div>
                 </div>
-                <div className="col-sm-6 col-xl-3">
-                    <div className="glass-card h-100 p-4 text-white bg-success bg-gradient" style={{ '--glass-bg': 'rgba(255,255,255,0.1)' }}>
-                        <h6 className="mb-2 opacity-75 small text-uppercase fw-bold">Pedidos</h6>
-                        <h4 className="mb-0 fw-bold">{filteredSales.length}</h4>
+                <div className="col-md-3">
+                    <div className="p-4 bg-success text-white rounded-4 shadow-sm">
+                        <small className="text-uppercase opacity-75">Nro. Pedidos</small>
+                        <h3 className="mb-0 fw-bold">{filteredSales.length}</h3>
                     </div>
                 </div>
-                <div className="col-sm-6 col-xl-3">
-                    <div className="glass-card h-100 p-4 text-white bg-info bg-gradient" style={{ '--glass-bg': 'rgba(255,255,255,0.1)' }}>
-                        <h6 className="mb-2 opacity-75 small text-uppercase fw-bold">Productos</h6>
-                        <h4 className="mb-0 fw-bold">{products.length}</h4>
+                <div className="col-md-3">
+                    <div className="p-4 bg-info text-white rounded-4 shadow-sm">
+                        <small className="text-uppercase opacity-75">Productos Activos</small>
+                        <h3 className="mb-0 fw-bold">{products.length}</h3>
                     </div>
                 </div>
-                <div className="col-sm-6 col-xl-3">
-                    <div className="glass-card h-100 p-4 text-white bg-warning bg-gradient" style={{ '--glass-bg': 'rgba(255,255,255,0.1)' }}>
-                        <h6 className="mb-2 opacity-75 small text-uppercase fw-bold">Promedio/Pedido</h6>
-                        <h4 className="mb-0 fw-bold text-nowrap">{formatCOP(filteredSales.length > 0 ? (totalRevenue / filteredSales.length) : 0)}</h4>
-                    </div>
-                </div>
-            </div>
-
-            {/* Charts Section */}
-            <div className="row mb-4 g-4">
-                <div className="col-lg-8">
-                    <div className="glass-panel p-4 rounded-4 h-100">
-                        <div style={{ height: '350px' }}>
-                            <Line data={trendChartData} options={trendChartOptions} />
-                        </div>
-                    </div>
-                </div>
-                <div className="col-lg-4">
-                    <div className="glass-panel p-4 rounded-4 h-100">
-                        <div style={{ height: '350px' }}>
-                            <Doughnut data={statusChartData} options={statusChartOptions} />
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div className="row mb-4">
-                <div className="col-12">
-                    <div className="glass-panel p-4 rounded-4">
-                        <div style={{ height: '350px' }}>
-                            <Bar data={productsChartData} options={productsChartOptions} />
-                        </div>
+                <div className="col-md-3">
+                    <div className="p-4 bg-warning text-dark rounded-4 shadow-sm">
+                        <small className="text-uppercase opacity-75">Ticket Promedio</small>
+                        <h3 className="mb-0 fw-bold">{formatCOP(filteredSales.length > 0 ? totalRevenue / filteredSales.length : 0)}</h3>
                     </div>
                 </div>
             </div>
 
             <div className="row g-4">
-                <div className="col-md-6">
-                    <div className="glass-panel p-4 rounded-4 h-100">
-                        <h5 className="mb-3 fw-bold">Productos Más Vendidos</h5>
-                        <div className="table-responsive">
-                            <table className="table table-hover mb-0">
-                                <thead className="table-light">
-                                    <tr>
-                                        <th className="border-0 rounded-start">Producto</th>
-                                        <th className="border-0 text-center">Cant.</th>
-                                        <th className="border-0 rounded-end text-end">Ingresos</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {bestSelling.map((product, index) => (
-                                        <tr key={index}>
-                                            <td className="fw-medium">{product.name}</td>
-                                            <td className="text-center">{product.quantity}</td>
-                                            <td className="text-end">{formatCOP(product.revenue)}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                <div className="col-lg-8">
+                    <div className="bg-white p-4 rounded-4 shadow-sm" style={{ height: '400px' }}>
+                        <Line data={trendChartData} options={{ maintainAspectRatio: false, plugins: { title: { display: true, text: 'Tendencia de Ingresos' } } }} />
                     </div>
                 </div>
-
-                <div className="col-md-6">
-                    <div className="glass-panel p-4 rounded-4 h-100">
-                        <h5 className="mb-3 fw-bold">Pedidos por Estado</h5>
-                        <div className="table-responsive">
-                            <table className="table table-hover mb-0">
-                                <thead className="table-light">
-                                    <tr>
-                                        <th className="border-0 rounded-start">Estado</th>
-                                        <th className="border-0 text-center">Cant.</th>
-                                        <th className="border-0 rounded-end text-end">% Total</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {Object.entries(salesByStatus).map(([status, count]) => (
-                                        <tr key={status}>
-                                            <td><span className="badge bg-secondary bg-opacity-10 text-body border">{status}</span></td>
-                                            <td className="text-center">{count}</td>
-                                            <td className="text-end fw-bold">{((count / filteredSales.length) * 100).toFixed(1)}%</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                <div className="col-lg-4">
+                    <div className="bg-white p-4 rounded-4 shadow-sm" style={{ height: '400px' }}>
+                        <Doughnut data={statusChartData} options={{ maintainAspectRatio: false, plugins: { title: { display: true, text: 'Estados de Pedido' } } }} />
+                    </div>
+                </div>
+                <div className="col-12">
+                    <div className="bg-white p-4 rounded-4 shadow-sm" style={{ height: '300px' }}>
+                        <Bar data={productsChartData} options={{ indexAxis: 'y', maintainAspectRatio: false, plugins: { title: { display: true, text: 'Ranking de Productos' } } }} />
                     </div>
                 </div>
             </div>

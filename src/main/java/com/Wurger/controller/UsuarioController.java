@@ -5,6 +5,7 @@ import com.Wurger.model.Usuario;
 import com.Wurger.service.UsuarioService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -17,7 +18,9 @@ public class UsuarioController {
     @Autowired
     private UsuarioService usuarioService;
 
-    // GET all - Devolvemos DTOs para no mostrar passwords
+    private BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+
+    // GET all
     @GetMapping
     public List<UsuarioResponseDTO> getAll() {
         return usuarioService.findAll().stream().map(usuario -> {
@@ -45,12 +48,15 @@ public class UsuarioController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    // POST create
+    // CREATE
     @PostMapping
     public ResponseEntity<UsuarioResponseDTO> create(@RequestBody Usuario usuario) {
+
+        // 🔐 Encriptar contraseña
+        usuario.setPassword(passwordEncoder.encode(usuario.getPassword()));
+
         Usuario nuevoUsuario = usuarioService.save(usuario);
 
-        // Convertimos a DTO para la respuesta
         UsuarioResponseDTO dto = new UsuarioResponseDTO();
         dto.setId(nuevoUsuario.getId());
         dto.setEmail(nuevoUsuario.getEmail());
@@ -60,18 +66,20 @@ public class UsuarioController {
         return ResponseEntity.ok(dto);
     }
 
-    // PUT update
+    // UPDATE
     @PutMapping("/{id}")
     public ResponseEntity<?> update(@PathVariable Integer id, @RequestBody Usuario usuarioDetails) {
         try {
             Usuario actualizado = usuarioService.update(id, usuarioDetails);
-            // Convertir a DTO rápido
+
             UsuarioResponseDTO dto = new UsuarioResponseDTO();
             dto.setId(actualizado.getId());
             dto.setEmail(actualizado.getEmail());
             dto.setRol(actualizado.getRol());
             dto.setEstado(actualizado.getEstado());
+
             return ResponseEntity.ok(dto);
+
         } catch (RuntimeException e) {
             return ResponseEntity.notFound().build();
         }

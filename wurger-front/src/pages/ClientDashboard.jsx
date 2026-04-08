@@ -19,6 +19,7 @@ const ClientDashboard = () => {
 
     const navigate = useNavigate();
     const { theme, toggleTheme } = useTheme();
+    // CORRECCIÓN: Usamos getCartTotal del contexto
     const { cart, removeFromCart, updateQuantity, clearCart, getCartTotal, addToCart } = useCart();
 
     useEffect(() => {
@@ -50,7 +51,7 @@ const ClientDashboard = () => {
 
     const fetchProducts = async () => {
         try {
-            const response = await fetch('http://localhost:8080/api/productos');
+            const response = await fetch('http://localhost:5000/api/productos');
             if (response.ok) {
                 const data = await response.json();
                 setProducts(data);
@@ -62,26 +63,22 @@ const ClientDashboard = () => {
 
     const fetchPromotions = async () => {
         try {
-            const response = await fetch('http://localhost:8080/api/promociones');
+            const response = await fetch('http://localhost:5000/api/promociones');
             if (response.ok) {
                 const data = await response.json();
-                console.log('All promotions from API:', data);
-
+                
                 const now = new Date();
                 const activePromos = data.filter(p => {
-                    // Parse dates - backend sends LocalDate as "YYYY-MM-DD"
+                    // Corrección: Asegurar que las fechas se comparen correctamente sin desfase de zona horaria
                     const startDate = new Date(p.inicio + 'T00:00:00');
                     const endDate = new Date(p.fin + 'T23:59:59');
 
-                    const isActive = p.estado === 'Activa';
+                    const isActive = p.estado === 'Activa' || p.estado === 'ACTIVA';
                     const isInDateRange = now >= startDate && now <= endDate;
-
-                    console.log(`Promo "${p.nombre}": estado=${p.estado}, inicio=${p.inicio}, fin=${p.fin}, isActive=${isActive}, isInDateRange=${isInDateRange}`);
 
                     return isActive && isInDateRange;
                 });
 
-                console.log('Filtered active promotions:', activePromos);
                 setPromotions(activePromos);
             }
         } catch (error) {
@@ -90,42 +87,58 @@ const ClientDashboard = () => {
     };
 
     const getProductWithDiscount = (product) => {
-        const promo = promotions.find(p => p.producto?.id === product.id);
+        if (!product) return { precioVenta: 0 }; // Protección básica
+
+        // CORRECCIÓN CRÍTICA: Encadenamiento opcional ?.id para evitar el pantallazo blanco
+        // p.producto puede ser undefined en promos mal configuradas.
+        const promo = promotions.find(p => Number(p.producto?.id) === Number(product.id));
+        
+        // CORRECCIÓN DE NOMBRES: Usamos precio_venta o precioVenta según venga del backend
+        const price = Number(product.precio_venta || product.precioVenta || 0);
+
         if (promo) {
-            let discountedPrice = product.precioVenta;
-            if (promo.tipoDescuento === 'PORCENTAJE') {
-                discountedPrice = product.precioVenta * (1 - promo.descuento / 100);
+            let discountedPrice = price;
+            // CORRECCIÓN DE NOMBRES: tipo_descuento o tipoDescuento
+            const tipo = promo.tipo_descuento || promo.tipoDescuento;
+            if (tipo === 'PORCENTAJE') {
+                discountedPrice = price * (1 - promo.descuento / 100);
             } else {
-                discountedPrice = Math.max(0, product.precioVenta - promo.descuento);
+                discountedPrice = Math.max(0, price - promo.descuento);
             }
 
             return {
                 ...product,
-                precioVenta: discountedPrice,
-                precioOriginal: product.precioVenta,
+                // CORRECCIÓN: Normalizamos para que el componente ProductCard reciba lo que espera
+                precioVenta: discountedPrice, 
+                precioOriginal: price,
                 promoName: promo.nombre,
                 promoId: promo.id
             };
         }
-        return product;
+        return {
+            ...product,
+            precioVenta: price,
+            precioOriginal: price,
+            promoId: null
+        };
     };
 
     const formatPrice = (value) => {
-        const price = value < 1000 ? value * 1000 : value;
+        // Corrección: Eliminé la multiplicación por 1000 para evitar precios inflados si el backend ya manda el valor real
+        // CORRECCIÓN EXTRA: Aseguramos que 'value' sea un número válido
+        const numberValue = Number(value) || 0;
         return new Intl.NumberFormat('es-CO', {
             style: 'currency',
             currency: 'COP',
             minimumFractionDigits: 0,
             maximumFractionDigits: 0
-        }).format(price);
+        }).format(numberValue);
     };
 
     const handleLogout = () => {
         localStorage.removeItem('usuario');
         clearCart();
         window.dispatchEvent(new Event('user-login'));
-
-        // Use window.location.replace to avoid adding to history
         window.location.replace('/login');
     };
 
@@ -141,26 +154,28 @@ const ClientDashboard = () => {
         setLoading(true);
 
         const payload = {
-            idUsuario: user.id,
+            idUsuario: user?.id || 1, // Protección si user es null
             direccion: deliveryAddress,
             observaciones: orderNotes || null,
             detalles: cart.map(item => {
-                const discountPerUnit = item.originalPrice ? (item.originalPrice - item.precio) : 0;
-                const detalle = {
+                // Corrección: Asegurar que el descuento se calcule sobre el precio unitario correctamente
+                // item.precio es el precio YA descontado.
+                // item.originalPrice es el precio base.
+                const price = Number(item.precio);
+                const original = item.originalPrice ? Number(item.originalPrice) : price;
+                const unitDiscount = original - price;
+                return {
                     idProducto: item.id,
                     cantidad: item.quantity,
-                    descuento: discountPerUnit * item.quantity
+                    // CORRECCIÓN: Multiplicamos el descuento unitario por la cantidad
+                    descuento: unitDiscount * item.quantity,
+                    idPromocion: item.promoId || null
                 };
-                // Incluir ID de promoción si existe
-                if (item.promoId) {
-                    detalle.idPromocion = item.promoId;
-                }
-                return detalle;
             })
         };
 
         try {
-            const response = await fetch('http://localhost:8080/api/ventas', {
+            const response = await fetch('http://localhost:5000/api/ventas', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
@@ -184,17 +199,35 @@ const ClientDashboard = () => {
         }
     };
 
+    // CORRECCIÓN DE ID: Esta función unifica cómo se agrega al carrito para evitar el error del "pan brioche"
+    const handleAddToCartNormalized = (product) => {
+        const processed = getProductWithDiscount(product);
+        // Usamos el ID único del producto (id o id_producto)
+        const productId = product.id || product.id_producto;
+
+        addToCart({
+            id: productId,
+            // Normalizamos nombres
+            nombre: product.nombreProducto || product.nombre_producto || product.nombre,
+            // Este es el precio que usará el carrito para sumar (YA descontado)
+            precio: processed.precioVenta, 
+            originalPrice: processed.precioOriginal,
+            promoId: processed.promoId,
+            imagen: product.imagen
+        });
+    };
+
     if (!user) return null;
 
     return (
         <div className="d-flex min-vh-100">
-            {/* Glassmorphism Sidebar */}
+            {/* Sidebar - TU DISEÑO ORIGINAL */}
             <div className="p-3 d-none d-md-block" style={{ width: '280px', position: 'sticky', top: 0, height: '100vh', zIndex: 1000 }}>
                 <div className="glass-panel h-100 rounded-4 p-4 d-flex flex-column">
-                    <a href="/" className="d-flex align-items-center mb-4 text-decoration-none">
+                    <div className="d-flex align-items-center mb-4 text-decoration-none" style={{ cursor: 'pointer' }} onClick={() => setView('menu')}>
                         <img src="/logo.png" alt="Wurger" style={{ height: '45px', marginRight: '12px' }} />
                         <span className="fs-3 fw-bold" style={{ color: 'var(--primary-color)' }}>Wurger</span>
-                    </a>
+                    </div>
 
                     <ul className="nav nav-pills flex-column mb-auto gap-2">
                         <li className="nav-item">
@@ -217,7 +250,7 @@ const ClientDashboard = () => {
                                     <i className="bi bi-bag-fill fs-5"></i>
                                     {cart.length > 0 && (
                                         <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-light" style={{ fontSize: '0.6rem' }}>
-                                            {cart.length}
+                                            {cart.reduce((acc, item) => acc + item.quantity, 0)}
                                         </span>
                                     )}
                                 </div>
@@ -253,19 +286,16 @@ const ClientDashboard = () => {
                                 <div className="small text-muted text-truncate" style={{ fontSize: '0.75rem' }}>{user.email}</div>
                             </div>
                         </div>
-                        <button
-                            className="btn btn-outline-danger w-100 rounded-3"
-                            onClick={handleLogout}
-                        >
+                        <button className="btn btn-outline-danger w-100 rounded-3" onClick={handleLogout}>
                             <i className="bi bi-box-arrow-right me-2"></i> Salir
                         </button>
                     </div>
                 </div>
             </div>
 
-            {/* Main Content */}
+            {/* Main Content - TU DISEÑO ORIGINAL */}
             <div className="flex-grow-1 p-4 overflow-auto">
-                {/* Mobile Header */}
+                {/* Mobile Header - TU DISEÑO ORIGINAL */}
                 <header className="d-flex d-md-none justify-content-between align-items-center mb-4 glass-panel p-3 rounded-4">
                     <div className="d-flex align-items-center">
                         <img src="/logo.png" alt="Logo" style={{ height: '30px', marginRight: '10px' }} />
@@ -282,7 +312,6 @@ const ClientDashboard = () => {
                     </div>
                 </header>
 
-                {/* Hero Section (Only on Menu) */}
                 {view === 'menu' && (
                     <div className="glass-panel rounded-4 p-4 p-lg-5 mb-5 position-relative overflow-hidden animate-fade-in">
                         <div className="position-relative z-2">
@@ -292,11 +321,10 @@ const ClientDashboard = () => {
                             <p className="lead text-muted mb-4" style={{ maxWidth: '600px' }}>
                                 ¿Listo para probar las mejores hamburguesas de la ciudad? Revisa nuestras promociones exclusivas de hoy.
                             </p>
-                            <button className="btn btn-primary btn-lg rounded-pill px-4" onClick={() => document.getElementById('menu-section').scrollIntoView({ behavior: 'smooth' })}>
+                            <button className="btn btn-primary btn-lg rounded-pill px-4" onClick={() => document.getElementById('menu-section')?.scrollIntoView({ behavior: 'smooth' })}>
                                 Ver Menú Completo
                             </button>
                         </div>
-                        {/* Decorative Background Element */}
                         <div className="position-absolute top-0 end-0 h-100 w-50 d-none d-lg-block"
                             style={{
                                 background: 'radial-gradient(circle, rgba(255,159,28,0.1) 0%, rgba(255,255,255,0) 70%)',
@@ -306,76 +334,60 @@ const ClientDashboard = () => {
                     </div>
                 )}
 
-                <div id="menu-section" className="animate-fade-in" style={{ animationDelay: '0.2s' }}>
+                <div id="menu-section" className="animate-fade-in">
                     {view === 'menu' && (
                         <div className="d-flex flex-column gap-5">
-                            {/* Promotions Section */}
+                            {/* Promociones - TU DISEÑO ORIGINAL */}
                             {promotions.length > 0 && (
                                 <div>
                                     <h3 className="mb-4 d-flex align-items-center">
                                         <i className="bi bi-fire text-danger me-2"></i> Promociones Especiales
                                     </h3>
+                                    {/* CORRECCIÓN: Filtrar promos sin producto válido para evitar el error 'id' of undefined */}
                                     <div className="row flex-nowrap overflow-auto pb-4 px-2" style={{ scrollbarWidth: 'thin' }}>
-                                        {promotions.map(promo => {
-                                            if (!promo.producto) return null;
+                                        {promotions.filter(promo => promo.producto).map(promo => {
                                             const product = getProductWithDiscount(promo.producto);
-                                            const daysLeft = Math.ceil((new Date(promo.fin) - new Date()) / (1000 * 60 * 60 * 24));
+                                            // Corrección fechas
+                                            const endDate = new Date(promo.fin + 'T23:59:59');
+                                            const daysLeft = Math.ceil((endDate - new Date()) / (1000 * 60 * 60 * 24));
 
                                             return (
                                                 <div key={promo.id} className="col-10 col-md-6 col-lg-4">
-                                                    <div className="glass-card h-100 overflow-hidden position-relative">
+                                                    <div className="glass-card h-100 overflow-hidden position-relative shadow-sm">
                                                         <div className="position-absolute top-0 start-0 m-3 z-2">
                                                             <span className="badge bg-danger rounded-pill px-3 py-2 shadow-sm">
-                                                                {promo.tipoDescuento === 'PORCENTAJE' ? `-${promo.descuento}%` : 'OFERTA'}
+                                                                {/* CORRECCIÓN NOMBRES */}
+                                                                {(promo.tipo_descuento || promo.tipoDescuento) === 'PORCENTAJE' ? `-${promo.descuento}%` : 'OFERTA'}
                                                             </span>
                                                         </div>
-
                                                         <div className="row g-0 h-100">
-                                                            <div className="col-5 position-relative">
+                                                            <div className="col-5">
                                                                 <img
                                                                     src={product.imagen || 'https://placehold.co/600x400?text=Wurger'}
                                                                     className="img-fluid h-100 w-100"
-                                                                    alt={product.nombreProducto}
+                                                                    // CORRECCIÓN NOMBRES
+                                                                    alt={product.nombreProducto || product.nombre_producto}
                                                                     style={{ objectFit: 'cover', minHeight: '180px' }}
                                                                 />
                                                             </div>
                                                             <div className="col-7 p-3 d-flex flex-column justify-content-between">
                                                                 <div>
-                                                                    <div className="text-uppercase small fw-bold text-warning mb-1">
-                                                                        {promo.nombre}
-                                                                    </div>
-                                                                    <h5 className="card-title mb-1 text-truncate" title={product.nombreProducto}>
-                                                                        {product.nombreProducto}
-                                                                    </h5>
-                                                                    <p className="small text-muted mb-2 text-truncate">
-                                                                        {product.categoria?.nombreCategoria}
-                                                                    </p>
+                                                                    <div className="text-uppercase small fw-bold text-warning mb-1">{promo.nombre}</div>
+                                                                    {/* CORRECCIÓN NOMBRES */}
+                                                                    <h5 className="card-title mb-1 text-truncate">{product.nombreProducto || product.nombre_producto}</h5>
+                                                                    <p className="small text-muted mb-2">{product.categoria?.nombreCategoria || product.categoria?.nombre_categoria}</p>
                                                                 </div>
                                                                 <div>
                                                                     <div className="d-flex align-items-end gap-2 mb-3">
-                                                                        <span className="h4 mb-0 fw-bold text-primary">
-                                                                            {formatPrice(product.precioVenta)}
-                                                                        </span>
+                                                                        <span className="h4 mb-0 fw-bold text-primary">{formatPrice(product.precioVenta)}</span>
                                                                         {product.precioOriginal && (
-                                                                            <span className="text-decoration-line-through text-muted small mb-1">
-                                                                                {formatPrice(product.precioOriginal)}
-                                                                            </span>
+                                                                            <span className="text-decoration-line-through text-muted small mb-1">{formatPrice(product.precioOriginal)}</span>
                                                                         )}
                                                                     </div>
                                                                     <div className="d-flex justify-content-between align-items-center">
-                                                                        <small className="text-muted fst-italic" style={{ fontSize: '0.75rem' }}>
-                                                                            <i className="bi bi-clock me-1"></i> {daysLeft > 0 ? `${daysLeft} días` : 'Hoy'}
-                                                                        </small>
-                                                                        <button
-                                                                            className="btn btn-sm btn-primary rounded-pill px-3"
-                                                                            onClick={() => addToCart({
-                                                                                ...product,
-                                                                                nombre: product.nombreProducto,
-                                                                                precio: product.precioVenta,
-                                                                                originalPrice: product.precioOriginal,
-                                                                                promoId: product.promoId
-                                                                            })}
-                                                                        >
+                                                                        <small className="text-muted"><i className="bi bi-clock me-1"></i>{daysLeft > 0 ? `${daysLeft}d` : 'Hoy'}</small>
+                                                                        {/* CORRECCIÓN: Usar función normalizada */}
+                                                                        <button className="btn btn-sm btn-primary rounded-pill px-3" onClick={() => handleAddToCartNormalized(promo.producto)}>
                                                                             +
                                                                         </button>
                                                                     </div>
@@ -390,21 +402,24 @@ const ClientDashboard = () => {
                                 </div>
                             )}
 
+                            {/* Listado por Categorías - TU DISEÑO ORIGINAL */}
                             {Object.entries(products.reduce((acc, product) => {
-                                const categoryName = product.categoria?.nombreCategoria || 'Otras';
-                                if (!acc[categoryName]) {
-                                    acc[categoryName] = [];
-                                }
+                                // CORRECCIÓN NOMBRES
+                                const categoryName = product.categoria?.nombreCategoria || product.categoria?.nombre_categoria || 'Otras';
+                                if (!acc[categoryName]) acc[categoryName] = [];
                                 acc[categoryName].push(getProductWithDiscount(product));
                                 return acc;
                             }, {})).map(([categoryName, categoryProducts]) => (
                                 <div key={categoryName}>
-                                    <h3 className="mb-4 border-bottom pb-2 border-secondary-subtle">
-                                        {categoryName}
-                                    </h3>
+                                    <h3 className="mb-4 border-bottom pb-2 border-secondary-subtle">{categoryName}</h3>
                                     <div className="row g-4">
                                         {categoryProducts.map(product => (
-                                            <ProductCard key={product.id} product={product} />
+                                            // CORRECCIÓN: Pasamos la función normalizada al ProductCard
+                                            <ProductCard 
+                                                key={product.id || product.id_producto} 
+                                                product={product} 
+                                                onAddToCart={() => handleAddToCartNormalized(product)}
+                                            />
                                         ))}
                                     </div>
                                 </div>
@@ -419,28 +434,19 @@ const ClientDashboard = () => {
                                 <div className="text-center py-5">
                                     <i className="bi bi-cart-x display-1 text-muted mb-3"></i>
                                     <p className="lead text-muted">Tu carrito está vacío.</p>
-                                    <button className="btn btn-primary mt-3" onClick={() => setView('menu')}>
-                                        Ir al Menú
-                                    </button>
+                                    <button className="btn btn-primary mt-3" onClick={() => setView('menu')}>Ir al Menú</button>
                                 </div>
                             ) : (
                                 <div className="row g-4">
                                     <div className="col-lg-8">
-                                        <div className="list-group list-group-flush rounded-3 overflow-hidden">
+                                        <div className="list-group list-group-flush rounded-3">
                                             {cart.map(item => (
                                                 <div key={item.id} className="list-group-item d-flex justify-content-between align-items-center p-3 bg-transparent border-bottom border-secondary-subtle">
                                                     <div className="d-flex align-items-center gap-3">
-                                                        {item.imagen && (
-                                                            <img src={item.imagen} alt={item.nombre} className="rounded-3 object-fit-cover" style={{ width: 60, height: 60 }} />
-                                                        )}
+                                                        {item.imagen && <img src={item.imagen} alt={item.nombre} className="rounded-3 object-fit-cover" style={{ width: 60, height: 60 }} />}
                                                         <div>
-                                                            <h6 className="mb-1 fw-bold">
-                                                                {item.nombre}
-                                                                {item.originalPrice && <span className="badge bg-danger ms-2" style={{ fontSize: '0.6em' }}>OFERTA</span>}
-                                                            </h6>
-                                                            <div className="text-muted small">
-                                                                {formatPrice(item.precio)} c/u
-                                                            </div>
+                                                            <h6 className="mb-1 fw-bold">{item.nombre} {item.originalPrice && item.originalPrice !== item.precio && <span className="badge bg-danger ms-2" style={{ fontSize: '0.6em' }}>OFERTA</span>}</h6>
+                                                            <div className="text-muted small">{formatPrice(item.precio)} c/u</div>
                                                         </div>
                                                     </div>
                                                     <div className="d-flex align-items-center gap-3">
@@ -449,12 +455,8 @@ const ClientDashboard = () => {
                                                             <span className="form-control text-center bg-transparent">{item.quantity}</span>
                                                             <button className="btn btn-outline-secondary" onClick={() => updateQuantity(item.id, item.quantity + 1)}>+</button>
                                                         </div>
-                                                        <div className="fw-bold" style={{ minWidth: '80px', textAlign: 'right' }}>
-                                                            {formatPrice(item.precio * item.quantity)}
-                                                        </div>
-                                                        <button className="btn btn-sm btn-outline-danger border-0" onClick={() => removeFromCart(item.id)}>
-                                                            <i className="bi bi-trash"></i>
-                                                        </button>
+                                                        <div className="fw-bold" style={{ minWidth: '80px', textAlign: 'right' }}>{formatPrice(Number(item.precio) * item.quantity)}</div>
+                                                        <button className="btn btn-sm btn-outline-danger border-0" onClick={() => removeFromCart(item.id)}><i className="bi bi-trash"></i></button>
                                                     </div>
                                                 </div>
                                             ))}
@@ -463,52 +465,22 @@ const ClientDashboard = () => {
                                     <div className="col-lg-4">
                                         <div className="glass-card p-4">
                                             <h4 className="mb-3">Resumen</h4>
-                                            <div className="d-flex justify-content-between mb-2">
-                                                <span className="text-muted">Subtotal</span>
-                                                <span className="fw-bold">{formatPrice(getCartTotal())}</span>
-                                            </div>
-                                            <div className="d-flex justify-content-between mb-4">
-                                                <span className="text-muted">Envío</span>
-                                                <span className="text-success">Gratis</span>
-                                            </div>
+                                            {/* CORRECCIÓN: Usar getCartTotal() */}
+                                            <div className="d-flex justify-content-between mb-2"><span>Subtotal</span><span className="fw-bold">{formatPrice(getCartTotal())}</span></div>
+                                            <div className="d-flex justify-content-between mb-4"><span>Envío</span><span className="text-success">Gratis</span></div>
                                             <hr />
-                                            <div className="d-flex justify-content-between mb-4">
-                                                <span className="h5 mb-0">Total</span>
-                                                <span className="h4 mb-0 text-primary fw-bold">{formatPrice(getCartTotal())}</span>
-                                            </div>
-
+                                            {/* CORRECCIÓN: Usar getCartTotal() */}
+                                            <div className="d-flex justify-content-between mb-4"><span className="h5">Total</span><span className="h4 text-primary fw-bold">{formatPrice(getCartTotal())}</span></div>
                                             <div className="mb-3">
                                                 <label className="form-label small text-muted">Dirección de Envío</label>
-                                                <input
-                                                    type="text"
-                                                    className={`form-control ${addressError ? 'is-invalid' : ''}`}
-                                                    value={deliveryAddress}
-                                                    onChange={(e) => {
-                                                        setDeliveryAddress(e.target.value);
-                                                        setAddressError('');
-                                                    }}
-                                                    placeholder="Calle 123 # 45-67"
-                                                />
+                                                <input type="text" className={`form-control ${addressError ? 'is-invalid' : ''}`} value={deliveryAddress} onChange={(e) => { setDeliveryAddress(e.target.value); setAddressError(''); }} placeholder="Calle 123 # 45-67" />
                                                 {addressError && <div className="invalid-feedback">{addressError}</div>}
                                             </div>
                                             <div className="mb-4">
-                                                <label className="form-label small text-muted">Notas</label>
-                                                <textarea
-                                                    className="form-control"
-                                                    rows="2"
-                                                    placeholder="Instrucciones adicionales..."
-                                                    value={orderNotes}
-                                                    onChange={(e) => setOrderNotes(e.target.value)}
-                                                ></textarea>
+                                                <label className="form-label small text-muted">Notas adicionales (Opcional)</label>
+                                                <textarea className="form-control" rows="2" placeholder="Sin cebolla, portería..." value={orderNotes} onChange={(e) => setOrderNotes(e.target.value)}></textarea>
                                             </div>
-
-                                            <button
-                                                className="btn btn-primary w-100 py-2 rounded-pill shadow-sm"
-                                                onClick={handleCheckout}
-                                                disabled={loading}
-                                            >
-                                                {loading ? <span className="spinner-border spinner-border-sm me-2"></span> : 'Confirmar Pedido'}
-                                            </button>
+                                            <button className="btn btn-primary w-100 py-3 rounded-pill fw-bold" onClick={handleCheckout} disabled={loading}>{loading ? <span className="spinner-border spinner-border-sm me-2"></span> : 'Confirmar Pedido'}</button>
                                         </div>
                                     </div>
                                 </div>

@@ -24,10 +24,11 @@ const StockAlerts = () => {
 
     const fetchProducts = async () => {
         try {
-            const response = await fetch('http://localhost:8080/api/productos');
+            const response = await fetch('http://localhost:5000/api/products');
             const data = await response.json();
             setAllProducts(data);
-            const filtered = data.filter(product => product.stock < threshold);
+            // Corrección: Usamos stock_min de la DB si existe, si no, el threshold
+            const filtered = data.filter(product => product.stock < (product.stock_min || threshold));
             setLowStockProducts(filtered);
         } catch (error) {
             console.error('Error fetching products:', error);
@@ -36,20 +37,17 @@ const StockAlerts = () => {
 
     const updateStock = async (productId, newStock) => {
         try {
-            const product = allProducts.find(p => p.id === productId);
-            await fetch(`http://localhost:8080/api/productos/${productId}`, {
+            const product = allProducts.find(p => p.id_producto === productId);
+            await fetch(`http://localhost:5000/api/products/${productId}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    nombreProducto: product.nombreProducto,
+                    nombre_producto: product.nombre_producto,
                     stock: newStock,
-                    stockMin: product.stockMin,
-                    stockMax: product.stockMax,
-                    precioCompra: product.precioCompra,
-                    precioVenta: product.precioVenta,
-                    tipoProducto: product.tipoProducto,
-                    estado: product.estado,
-                    idCategoria: product.categoria?.id
+                    stock_min: product.stock_min,
+                    precio_venta: product.precio,
+                    id_categoria: product.id_categoria,
+                    estado: product.estado
                 })
             });
             fetchProducts();
@@ -63,7 +61,7 @@ const StockAlerts = () => {
     const gridColor = isDarkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
 
     const stockChartData = {
-        labels: lowStockProducts.slice(0, 10).map(p => p.nombreProducto),
+        labels: lowStockProducts.slice(0, 10).map(p => p.nombre_producto),
         datasets: [
             {
                 label: 'Stock Actual',
@@ -75,7 +73,7 @@ const StockAlerts = () => {
             },
             {
                 label: 'Stock Mínimo',
-                data: lowStockProducts.slice(0, 10).map(p => p.stockMin || threshold),
+                data: lowStockProducts.slice(0, 10).map(p => p.stock_min || threshold),
                 backgroundColor: 'rgba(255, 206, 86, 0.6)',
                 borderColor: 'rgba(255, 206, 86, 1)',
                 borderWidth: 2,
@@ -88,10 +86,7 @@ const StockAlerts = () => {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-            legend: {
-                position: 'top',
-                labels: { color: textColor }
-            },
+            legend: { position: 'top', labels: { color: textColor } },
             title: {
                 display: true,
                 text: 'Productos con Stock Bajo (Top 10)',
@@ -100,14 +95,8 @@ const StockAlerts = () => {
             }
         },
         scales: {
-            x: {
-                ticks: { color: textColor },
-                grid: { color: gridColor, display: false }
-            },
-            y: {
-                ticks: { color: textColor },
-                grid: { color: gridColor, borderDash: [5, 5] }
-            }
+            x: { ticks: { color: textColor }, grid: { color: gridColor, display: false } },
+            y: { ticks: { color: textColor }, grid: { color: gridColor, borderDash: [5, 5] } }
         }
     };
 
@@ -118,14 +107,8 @@ const StockAlerts = () => {
                 lowStockProducts.length,
                 allProducts.length - lowStockProducts.length
             ],
-            backgroundColor: [
-                'rgba(255, 99, 132, 0.8)',
-                'rgba(75, 192, 192, 0.8)'
-            ],
-            borderColor: [
-                'rgba(255, 99, 132, 1)',
-                'rgba(75, 192, 192, 1)'
-            ],
+            backgroundColor: ['rgba(255, 99, 132, 0.8)', 'rgba(75, 192, 192, 0.8)'],
+            borderColor: ['rgba(255, 99, 132, 1)', 'rgba(75, 192, 192, 1)'],
             borderWidth: 2
         }]
     };
@@ -134,10 +117,7 @@ const StockAlerts = () => {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-            legend: {
-                position: 'bottom',
-                labels: { color: textColor, padding: 15 }
-            },
+            legend: { position: 'bottom', labels: { color: textColor, padding: 15 } },
             title: {
                 display: true,
                 text: 'Distribución de Stock',
@@ -164,7 +144,6 @@ const StockAlerts = () => {
                 </div>
             </div>
 
-            {/* Summary Cards */}
             <div className="row mb-4 g-3">
                 <div className="col-md-4">
                     <div className={`glass-card h-100 p-4 text-white ${lowStockProducts.length === 0 ? 'bg-success bg-gradient' : 'bg-warning bg-gradient'}`} style={{ '--glass-bg': 'rgba(255,255,255,0.1)' }}>
@@ -201,7 +180,6 @@ const StockAlerts = () => {
                 </div>
             </div>
 
-            {/* Charts Section */}
             <div className="row mb-4 g-4">
                 <div className="col-md-8">
                     <div className="glass-panel p-4 rounded-4 h-100">
@@ -219,7 +197,6 @@ const StockAlerts = () => {
                 </div>
             </div>
 
-            {/* Products Grid */}
             <h5 className="mb-3 fw-bold">
                 <i className="bi bi-box-seam me-2 text-primary"></i>
                 Productos con Stock Bajo
@@ -233,55 +210,43 @@ const StockAlerts = () => {
             ) : (
                 <div className="row g-3">
                     {lowStockProducts.map((product) => (
-                        <div key={product.id} className="col-md-6 col-lg-4">
+                        <div key={product.id_producto} className="col-md-6 col-lg-4">
                             <div className="glass-card h-100 p-3 border-start border-4 border-warning">
                                 <div className="d-flex justify-content-between align-items-start mb-3">
                                     <div className="flex-grow-1">
-                                        <h6 className="fw-bold mb-1 text-truncate">{product.nombreProducto}</h6>
+                                        <h6 className="fw-bold mb-1 text-truncate">{product.nombre_producto}</h6>
                                         <p className="text-muted mb-0 small">
-                                            {product.categoria?.nombreCategoria || 'Sin categoría'}
+                                            {product.nombre_categoria || 'Sin categoría'}
                                         </p>
                                     </div>
                                     <span className="badge bg-warning text-dark rounded-pill">
                                         {product.stock} un.
                                     </span>
                                 </div>
-
                                 <div className="mb-3">
                                     <div className="d-flex justify-content-between mb-1 small">
                                         <span className="text-muted">Progreso</span>
-                                        <span className="text-muted">Min: {product.stockMin || threshold}</span>
+                                        <span className="text-muted">Min: {product.stock_min || threshold}</span>
                                     </div>
                                     <div className="progress bg-secondary bg-opacity-10" style={{ height: '6px' }}>
                                         <div
-                                            className={`progress-bar rounded-pill ${product.stock < (product.stockMin || threshold) / 2 ? 'bg-danger' : 'bg-warning'}`}
+                                            className={`progress-bar rounded-pill ${product.stock < (product.stock_min || threshold) / 2 ? 'bg-danger' : 'bg-warning'}`}
                                             role="progressbar"
-                                            style={{ width: `${Math.min((product.stock / (product.stockMin || threshold)) * 100, 100)}%` }}
+                                            style={{ width: `${Math.min((product.stock / (product.stock_min || threshold)) * 100, 100)}%` }}
                                         ></div>
                                     </div>
                                 </div>
-
                                 <div className="d-flex gap-2">
-                                    <button
-                                        className="btn btn-sm btn-success flex-grow-1 rounded-pill shadow-sm"
-                                        onClick={() => updateStock(product.id, product.stock + 50)}
-                                    >
+                                    <button className="btn btn-sm btn-success flex-grow-1 rounded-pill shadow-sm" onClick={() => updateStock(product.id_producto, product.stock + 50)}>
                                         <i className="bi bi-plus-lg me-1"></i>50
                                     </button>
-                                    <button
-                                        className="btn btn-sm btn-success flex-grow-1 rounded-pill shadow-sm"
-                                        onClick={() => updateStock(product.id, product.stock + 100)}
-                                    >
+                                    <button className="btn btn-sm btn-success flex-grow-1 rounded-pill shadow-sm" onClick={() => updateStock(product.id_producto, product.stock + 100)}>
                                         <i className="bi bi-plus-lg me-1"></i>100
                                     </button>
-                                    <button
-                                        className="btn btn-sm btn-light rounded-circle shadow-sm"
-                                        style={{ width: 32, height: 32, padding: 0 }}
-                                        onClick={() => {
-                                            const newStock = window.prompt('Ingrese nuevo stock:', product.stock);
-                                            if (newStock) updateStock(product.id, parseInt(newStock));
-                                        }}
-                                    >
+                                    <button className="btn btn-sm btn-light rounded-circle shadow-sm" style={{ width: 32, height: 32, padding: 0 }} onClick={() => {
+                                        const newStock = window.prompt('Ingrese nuevo stock:', product.stock);
+                                        if (newStock) updateStock(product.id_producto, parseInt(newStock));
+                                    }}>
                                         <i className="bi bi-pencil"></i>
                                     </button>
                                 </div>
